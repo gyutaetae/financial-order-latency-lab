@@ -1,0 +1,14 @@
+Phase 4 완료했습니다.
+
+변경한 내용:
+- [analysis/plot_results.py](C:/Users/user/Desktop/Financial_lab/analysis/plot_results.py): summary/system metrics CSV를 읽어 7개 PNG 그래프 생성
+- [results/sample/summary.csv](C:/Users/user/Desktop/Financial_lab/results/sample/summary.csv), [system_metrics.csv](C:/Users/user/Desktop/Financial_lab/results/sample/system_metrics.csv): 샘플 데이터 추가
+- [README.md](C:/Users/user/Desktop/Financial_lab/README.md): 금융 실시간 시스템 성능 분석 프로젝트 기준으로 재작성
+- `tasks/1-latency-lab/index.json`, `tasks/index.json`: phase/task 완료 처리
+
+검증:
+- `python -m py_compile analysis/plot_results.py` 통과
+- `python analysis/plot_results.py --help` 통과
+- README의 `"p99 latency"`, `"금융 실시간 시스템 성능 분석"` 패턴 확인 통과
+- 샘플 그래프 생성은 현재 환경에 `matplotlib`이 없어서 설치 안내를 출력하고 종료하는 경로까지 확인했습니다.
+
