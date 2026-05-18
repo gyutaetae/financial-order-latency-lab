@@ -1,0 +1,8 @@
+{
+  "phase": 2,
+  "name": "python-tools",
+  "exitCode": 0,
+  "stdout": null,
+  "stderr": null,
+  "lastMessage": "Phase 2 `python-tools` 완료했습니다.\n\n추가한 파일:\n- [gpu_server/server.py](C:/Users/user/Desktop/Financial_lab/gpu_server/server.py:1): TCP `SCORE ...` 서버, CUDA PyTorch 사용 가능 시 작은 MLP 실행, 없으면 deterministic CPU fallback.\n- [loadtest/client.py](C:/Users/user/Desktop/Financial_lab/loadtest/client.py:1): 고정 rate TCP load generator, raw latency CSV와 `summary.csv` 생성.\n- [results/.gitkeep](C:/Users/user/Desktop/Financial_lab/results/.gitkeep:1)\n\n갱신:\n- [tasks/1-latency-lab/index.json](C:/Users/user/Desktop/Financial_lab/tasks/1-latency-lab/index.json:23)에서 phase 2를 `completed`로 변경했습니다.\n- 커밋 완료: `c58cb26 feat(latency-lab): phase 2 - python-tools`\n- 현재 git worktree는 clean입니다.\n\n검증:\n- `python -m py_compile gpu_server/server.py loadtest/client.py`\n- `python gpu_server/server.py --help`\n- `python loadtest/client.py --help`\n- fallback scorer 스모크 테스트: `backend=cpu-fallback score=0.313526`\n\n다음 pending phase는 `phase3: experiment-runner`입니다.\n\n"
+}
