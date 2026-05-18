@@ -64,6 +64,9 @@ tasks/
 docs/                 ← phase 0가 갱신/생성하는 프로젝트 문서
 ```
 
+Financial Order Latency Lab의 기준 문서는 `docs/spec.md`와 `docs/architecture.md`에 둔다.
+이 문서들이 phase별 구현 범위, TCP line protocol, 실험 시나리오의 기준이다.
+
 ## 사용
 
 orchestrator(IDE의 코딩 에이전트)에게 한 줄 요구를 던진다:
