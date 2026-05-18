@@ -1,0 +1,19 @@
+Phase 3 `experiment-runner` 완료했습니다.
+
+추가한 파일:
+- [scripts/run_experiment.py](C:/Users/user/Desktop/Financial_lab/scripts/run_experiment.py): `baseline`, `cpu-contention`, `sync-log`, `gpu-scoring`, `combined`, `mitigated` 시나리오를 rate/repeat별로 실행하고 `results/<timestamp>/` 아래에 결과를 모읍니다.
+- [scripts/collect_sys_metrics.sh](C:/Users/user/Desktop/Financial_lab/scripts/collect_sys_metrics.sh): Linux에서 run queue, iowait, GPU util을 CSV로 주기 수집합니다.
+
+상태 업데이트:
+- [tasks/1-latency-lab/index.json](C:/Users/user/Desktop/Financial_lab/tasks/1-latency-lab/index.json): phase 3을 `completed`로 변경했습니다.
+- phase 4 `plots-readme`는 아직 `pending`입니다.
+
+검증 통과:
+```powershell
+python -m py_compile scripts/run_experiment.py
+bash -n scripts/collect_sys_metrics.sh
+python scripts/run_experiment.py --help
+```
+
+실제 장시간 실험은 실행하지 않았고, phase 3 acceptance 기준까지만 검증했습니다.
+

@@ -1,0 +1,8 @@
+{
+  "phase": 3,
+  "name": "experiment-runner",
+  "exitCode": 0,
+  "stdout": null,
+  "stderr": null,
+  "lastMessage": "Phase 3 `experiment-runner` 완료했습니다.\n\n추가한 파일:\n- [scripts/run_experiment.py](C:/Users/user/Desktop/Financial_lab/scripts/run_experiment.py): `baseline`, `cpu-contention`, `sync-log`, `gpu-scoring`, `combined`, `mitigated` 시나리오를 rate/repeat별로 실행하고 `results/<timestamp>/` 아래에 결과를 모읍니다.\n- [scripts/collect_sys_metrics.sh](C:/Users/user/Desktop/Financial_lab/scripts/collect_sys_metrics.sh): Linux에서 run queue, iowait, GPU util을 CSV로 주기 수집합니다.\n\n상태 업데이트:\n- [tasks/1-latency-lab/index.json](C:/Users/user/Desktop/Financial_lab/tasks/1-latency-lab/index.json): phase 3을 `completed`로 변경했습니다.\n- phase 4 `plots-readme`는 아직 `pending`입니다.\n\n검증 통과:\n```powershell\npython -m py_compile scripts/run_experiment.py\nbash -n scripts/collect_sys_metrics.sh\npython scripts/run_experiment.py --help\n```\n\n실제 장시간 실험은 실행하지 않았고, phase 3 acceptance 기준까지만 검증했습니다.\n\n"
+}
