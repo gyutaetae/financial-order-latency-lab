@@ -1,0 +1,30 @@
+Phase 1 `c-server` 완료했습니다.
+
+구현한 파일:
+- `server/Makefile`
+- `server/order_server.h`
+- `server/order_server.c`
+- `server/risk_cpu.c`
+- `server/tx_log.c`
+- `server/gpu_client.c`
+- `server/metrics.c`
+
+반영한 동작:
+- TCP line protocol `ORDER ...`
+- fixed worker pool + blocking socket
+- `OK latency_us risk_score` / `ERR reason`
+- CPU risk workload 옵션
+- transaction log append + `fsync-every`
+- optional GPU scoring TCP client
+- `--help` CLI
+
+검증:
+- PowerShell에는 `make`/`gcc`가 없고, WSL에는 `gcc`만 있고 `make`가 없어서 `make -C server`는 환경상 실행 불가였습니다.
+- 대신 WSL에서 직접 `gcc` 빌드 성공
+- `./server/order_server --help` 성공
+- TCP smoke test 성공: `OK 12 0.647600`
+- `tasks/1-latency-lab/index.json`의 phase 1 status를 `completed`로 갱신했습니다.
+- `tasks/1-latency-lab/phase1-output.json`에 검증 제한과 대체 검증을 기록했습니다.
+
+커밋은 하지 않았습니다.
+
