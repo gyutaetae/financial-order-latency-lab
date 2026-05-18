@@ -1,139 +1,177 @@
 # Financial Order Latency Lab
 
-금융 실시간 시스템 성능 분석 프로젝트입니다. C 기반 주문 처리 서버에서 CPU 계산, 동기식 transaction log, GPU scoring 호출, OS 자원 경합이 `p99 latency`와 throughput에 어떤 영향을 주는지 측정합니다.
+금융 실시간 주문 처리 서버에서 CPU 계산, 동기식 거래 로그 flush, GPU risk scoring이 `p99 latency`에 어떤 영향을 주는지 측정한 운영체제 성능 분석 프로젝트입니다.
 
-이 프로젝트의 중심 지표는 fraud accuracy가 아니라 `p50/p95/p99 latency`, throughput, iowait, GPU util, CPU run queue입니다. 최종 실험 수치는 Linux/B200 서버에서 채워야 하며, 이 저장소의 `results/sample/` 데이터는 README와 그래프 형식 검증용 sample입니다.
+이 프로젝트는 fraud model의 정확도를 높이는 AI 프로젝트가 아닙니다. 중심 질문은 하나입니다.
 
-## MVP Scope
+> 주문 처리 서버의 tail latency를 악화시키는 자원 경합은 무엇이고, 완화 전략은 p99 latency를 얼마나 회복시키는가?
 
-- C TCP order server
-- Python GPU scoring TCP server
-- Python fixed-rate load generator
-- Linux system metrics collector
-- Scenario runner for baseline, CPU contention, sync log, GPU scoring, combined, mitigated
-- CSV result files and PNG graph generation
+## Why This Project
 
-## Out of Scope
+### 운영체제 과목 관점
 
-- 실제 금융 주문 매칭 엔진
-- DB, 인증, UI, Kubernetes, Prometheus/Grafana
-- fraud accuracy 개선 또는 ML 모델 품질 평가
-- `O_DIRECT` 기반 스토리지 벤치마크
+- CPU-bound 작업이 많아질 때 요청 처리 latency가 증가하는지 측정합니다.
+- 거래 로그를 동기식으로 flush할 때 disk pressure와 p99 latency가 어떻게 변하는지 봅니다.
+- GPU inference 호출이 주문 처리 critical path에 들어올 때 tail latency가 얼마나 증가하는지 확인합니다.
+- 같은 request rate에서 3회 반복 측정해 평균값과 최악값을 비교합니다.
+
+### 금융 포트폴리오 관점
+
+- 금융 주문 서버는 평균 latency보다 `p99 latency`가 중요합니다.
+- 주문 검증, risk scoring, 거래 로그 기록은 실제 금융 백엔드에서 자주 등장하는 흐름입니다.
+- 단순 CRUD가 아니라 성능 측정, 병목 분석, 실험 설계, 결과 해석을 보여줍니다.
 
 ## Architecture
 
 ```text
-load generator -> C order server -> optional Python GPU scoring server -> CSV/transaction log
+loadtest/client.py
+        |
+        v
+server/windows_order_server.py
+   | CPU risk check
+   | optional transaction log + fsync
+   | optional GPU risk scoring call
+        |
+        v
+gpu_server/server.py  -> PyTorch CUDA on local NVIDIA GPU
+
+scripts/collect_windows_metrics.py -> CPU/disk/GPU metrics
+analysis/plot_results.py           -> PNG graphs
 ```
 
-주문 요청은 newline-delimited TCP line protocol을 사용합니다. 서버는 scenario 옵션에 따라 deterministic CPU risk work, transaction log append + fsync, GPU scoring server 호출을 수행하고, load generator는 request 단위 raw latency CSV와 run 단위 summary CSV를 남깁니다.
+Linux용 C 서버도 포함되어 있지만, 이번 결과는 Windows 11 로컬 PC에서 재현 가능한 Python 서버로 측정했습니다.
 
-## Build
+## Environment
 
-Linux/POSIX 환경에서 C order server를 빌드합니다.
+| Item | Value |
+| --- | --- |
+| OS | Windows 11 |
+| GPU | NVIDIA GeForce GTX 1060 6GB |
+| Driver / CUDA runtime | NVIDIA driver 560.94 / CUDA 12.6 |
+| Python | 3.13.12 |
+| PyTorch | 2.12.0+cu126 |
+| GPU backend | CUDA enabled |
 
-```bash
-make -C server
+Windows에는 Linux의 `iowait`와 `run queue`가 같은 의미로 존재하지 않습니다. 그래서 이 README의 `disk pressure`와 `CPU pressure`는 Windows proxy metric입니다. 운영체제 과목 관점에서는 이 제한을 명확히 밝히고, 개념 설명은 CPU scheduling, blocking I/O, tail latency 중심으로 해석합니다.
+
+## Scenarios
+
+| Scenario | What it does |
+| --- | --- |
+| `baseline` | 최소 주문 처리만 수행 |
+| `cpu-contention` | 주문마다 CPU risk check 반복 계산 증가 |
+| `sync-log` | 주문마다 transaction log append + fsync |
+| `gpu-scoring` | 주문마다 PyTorch CUDA scoring server 호출 |
+| `combined` | CPU 계산 + sync log + GPU scoring 동시 적용 |
+| `mitigated` | CPU work 축소 + log batching + GPU scoring 유지 |
+
+## Run
+
+Install dependencies:
+
+```powershell
+python -m pip install matplotlib psutil
+python -m pip install --force-reinstall torch --index-url https://download.pytorch.org/whl/cu126
 ```
 
-GPU scoring server는 PyTorch CUDA가 있으면 GPU를 사용하고, 없으면 CPU fallback으로 동작합니다.
+Check CUDA:
 
-```bash
-python gpu_server/server.py --help
+```powershell
+python - <<'PY'
+import torch
+print(torch.__version__)
+print(torch.cuda.is_available())
+print(torch.cuda.get_device_name(0))
+PY
 ```
 
-## Single Run
+Run the Windows experiment:
 
-서버를 직접 실행하고 load generator로 한 scenario를 측정합니다.
-
-```bash
-./server/order_server --port 9000 --workers 4 --scenario baseline
-python loadtest/client.py --host 127.0.0.1 --port 9000 --scenario baseline --rate 100 --duration 60 --warmup 10 --repeat 3 --out-dir results/manual-baseline
-```
-
-GPU scenario를 사용할 때는 GPU scoring server를 먼저 실행합니다.
-
-```bash
-python gpu_server/server.py --host 127.0.0.1 --port 9100 --batch-size 1
-./server/order_server --port 9000 --workers 4 --scenario gpu-scoring --gpu-host 127.0.0.1 --gpu-port 9100
-```
-
-## Experiment
-
-전체 scenario/rate/repeat 실험은 runner가 서버, load test, system metrics collector를 순서대로 관리합니다.
-
-```bash
-python scripts/run_experiment.py --rates 50,100,200 --duration 60 --warmup 10 --repeat 3 --results-dir results
-```
-
-Linux/B200 서버에서 최종 수치를 만들 때 권장하는 형태입니다.
-
-```bash
-python scripts/run_experiment.py \
-  --scenarios baseline,cpu-contention,sync-log,gpu-scoring,combined,mitigated \
-  --rates 50,100,200 \
-  --duration 60 \
-  --warmup 10 \
-  --repeat 3 \
-  --gpu-batch-size 1 \
+```powershell
+python scripts\run_windows_experiment.py `
+  --scenarios baseline,cpu-contention,sync-log,gpu-scoring,combined,mitigated `
+  --rates 50,100 `
+  --duration 6 `
+  --warmup 2 `
+  --repeat 3 `
+  --gpu-batch-size 64 `
   --results-dir results
 ```
 
+Generate graphs:
+
+```powershell
+python analysis\plot_results.py results\windows-20260518-164129 --out-dir results\windows-20260518-164129\plots
+```
+
+## Results
+
+실험은 각 scenario/rate 조합을 3회 반복했습니다. 아래 표는 `100 rps` 기준 평균값입니다.
+
+| Scenario | Avg p50 | Avg p95 | Avg p99 | Worst p99 | Throughput | CPU pressure | Disk pressure | GPU util |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| baseline | 9.55 ms | 23.53 ms | 25.60 ms | 26.11 ms | 100.0 rps | 4.81 | 23.12 | 3.4% |
+| cpu-contention | 17.52 ms | 27.43 ms | 29.59 ms | 29.96 ms | 100.0 rps | 1.83 | 21.72 | 2.9% |
+| sync-log | 16.87 ms | 26.29 ms | 27.78 ms | 27.84 ms | 100.0 rps | 0.82 | 10.70 | 2.5% |
+| gpu-scoring | 27.59 ms | 43.14 ms | 45.11 ms | 46.12 ms | 100.0 rps | 1.86 | 5.14 | 2.9% |
+| combined | 33.23 ms | 46.61 ms | 48.36 ms | 49.02 ms | 99.9 rps | 1.42 | 10.95 | 2.3% |
+| mitigated | 30.86 ms | 43.66 ms | 46.70 ms | 49.71 ms | 100.0 rps | 1.20 | 1.49 | 2.3% |
+
+### Key Takeaways
+
+1. `gpu-scoring`이 baseline 대비 p99를 `25.60 ms -> 45.11 ms`로 증가시켰습니다. GPU 연산 자체보다 주문 처리 critical path에 외부 scoring 호출이 추가된 영향이 큽니다.
+2. `combined`는 p99 `48.36 ms`로 가장 높은 평균 tail latency를 보였습니다. CPU 계산, log flush, GPU call이 같은 요청 경로에 들어가면 tail이 누적됩니다.
+3. `mitigated`는 disk pressure를 `10.95 -> 1.49`로 낮췄지만 p99 개선은 제한적이었습니다. 이 실험에서는 disk보다 GPU call과 Python request-per-connection overhead가 더 큰 병목이었습니다.
+4. Windows 로컬 실험에서는 Linux `iowait/run queue`를 직접 측정하지 못하므로 proxy metric으로 해석해야 합니다. 최종 OS 실험으로 확장한다면 Linux에서 `mpstat`, `iostat`, `pidstat`, `cgroup`을 사용해 재측정하는 것이 더 정확합니다.
+
 ## Graphs
 
-샘플 CSV로 그래프 형식을 확인합니다.
+### Scenario Latency
 
-```bash
-python analysis/plot_results.py results/sample --out-dir results/sample/plots
-```
+![Latency percentiles by scenario](results/windows-20260518-164129/plots/latency_percentiles_by_scenario.png)
 
-실제 실험 결과 디렉터리에 대해 그래프를 생성합니다.
+### Throughput
 
-```bash
-python analysis/plot_results.py results/20260518-153000
-```
+![Throughput by scenario](results/windows-20260518-164129/plots/throughput_by_scenario.png)
 
-생성되는 PNG:
+### CPU Pressure vs p99
 
-| Graph | Path |
-| --- | --- |
-| Scenario latency percentiles | `plots/latency_percentiles_by_scenario.png` |
-| Scenario throughput | `plots/throughput_by_scenario.png` |
-| iowait vs p99 latency | `plots/iowait_vs_p99_latency.png` |
-| CPU run queue vs p99 latency | `plots/run_queue_vs_p99_latency.png` |
-| GPU util vs order latency | `plots/gpu_util_vs_order_latency.png` |
-| Mitigation before/after p99 | `plots/mitigation_before_after_p99.png` |
-| Throughput vs p99 by rate | `plots/throughput_vs_p99_by_rate.png` |
+![CPU pressure vs p99 latency](results/windows-20260518-164129/plots/run_queue_vs_p99_latency.png)
 
-`matplotlib`이 없으면 다음 명령으로 설치합니다.
+### Disk Pressure vs p99
 
-```bash
-python -m pip install matplotlib
-```
+![Disk pressure vs p99 latency](results/windows-20260518-164129/plots/iowait_vs_p99_latency.png)
 
-## Result Table Template
+### GPU Util vs p99
 
-아래 표는 최종 Linux/B200 실험 후 채우는 템플릿입니다. 현재 sample 수치는 실제 성능 주장이 아닙니다.
+![GPU util vs order latency](results/windows-20260518-164129/plots/gpu_util_vs_order_latency.png)
 
-| Scenario | Rate | p50 latency | p95 latency | p99 latency | Throughput | iowait | CPU run queue | GPU util | Note |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| baseline | 100 rps | TBD | TBD | TBD | TBD | TBD | TBD | TBD | Linux/B200 final run |
-| cpu-contention | 100 rps | TBD | TBD | TBD | TBD | TBD | TBD | TBD | CPU risk work enabled |
-| sync-log | 100 rps | TBD | TBD | TBD | TBD | TBD | TBD | TBD | fsync transaction log |
-| gpu-scoring | 100 rps | TBD | TBD | TBD | TBD | TBD | TBD | TBD | GPU scoring server enabled |
-| combined | 100 rps | TBD | TBD | TBD | TBD | TBD | TBD | TBD | CPU + sync log + GPU |
-| mitigated | 100 rps | TBD | TBD | TBD | TBD | TBD | TBD | TBD | batching/priority/rate mitigation |
+### Mitigation
+
+![Mitigation before after p99](results/windows-20260518-164129/plots/mitigation_before_after_p99.png)
+
+### Throughput vs p99
+
+![Throughput vs p99 by rate](results/windows-20260518-164129/plots/throughput_vs_p99_by_rate.png)
 
 ## Repository Map
 
 ```text
-server/                 C order server modules and Makefile
-gpu_server/server.py    Python GPU scoring TCP server
-loadtest/client.py      Fixed-rate TCP load generator
-scripts/run_experiment.py
-scripts/collect_sys_metrics.sh
-analysis/plot_results.py
-docs/spec.md
-docs/architecture.md
-results/sample/         Sample CSV data, not real benchmark results
+server/windows_order_server.py      Windows-local order server used for this result
+server/*.c                          Linux/POSIX C order server MVP
+gpu_server/server.py                PyTorch CUDA scoring TCP server
+loadtest/client.py                  Fixed-rate TCP load generator
+scripts/run_windows_experiment.py   Windows experiment runner
+scripts/collect_windows_metrics.py  Windows CPU/disk/GPU metric collector
+analysis/plot_results.py            CSV -> PNG graph generator
+docs/blog-post.md                   Blog-style write-up
+docs/cafe-post.md                   Short class/cafe post
+results/windows-20260518-164129/    Actual Windows measurement output
 ```
+
+## Limitations
+
+- Windows metric names are not identical to Linux OS metrics. `CPU pressure` and `disk pressure` are proxy values.
+- The Windows server uses Python for easy local reproduction. The repository also includes a Linux C server for the original OS-oriented design.
+- GTX 1060 is much smaller than the originally planned B200 environment, so the result should be interpreted as local reproduction, not production-scale performance.
+- The model is intentionally simple. Model accuracy is out of scope because the project is about system latency.

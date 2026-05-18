@@ -1,0 +1,2 @@
+scenario,run,rate,duration,warmup,total_requests,success,failed,p50_us,p95_us,p99_us,max_us,throughput_rps
+mitigated,1,50.0,6.0,2.0,300,299,1,31934,43476,44763,45806,49.833333333333336

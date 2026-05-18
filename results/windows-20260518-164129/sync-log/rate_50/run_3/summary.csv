@@ -1,0 +1,2 @@
+scenario,run,rate,duration,warmup,total_requests,success,failed,p50_us,p95_us,p99_us,max_us,throughput_rps
+sync-log,1,50.0,6.0,2.0,300,300,0,17798,26385,27120,28091,50.0
