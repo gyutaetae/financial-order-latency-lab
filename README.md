@@ -1,93 +1,139 @@
-# harness
+# Financial Order Latency Lab
 
-Codex CLI 기반 자율 구현 하네스. 사용자의 한 줄 요구를 받아 단계별 sub-agent가
-artifact를 통해 결과를 전달하며 직렬로 구현까지 끝내는 파이프라인.
+금융 실시간 시스템 성능 분석 프로젝트입니다. C 기반 주문 처리 서버에서 CPU 계산, 동기식 transaction log, GPU scoring 호출, OS 자원 경합이 `p99 latency`와 throughput에 어떤 영향을 주는지 측정합니다.
 
-한 줄 판단: Codex용 자율 구현 엔진은 codex-harness, 사용자/설득력 검증 루프는 cc-system에서 가져오기.
+이 프로젝트의 중심 지표는 fraud accuracy가 아니라 `p50/p95/p99 latency`, throughput, iowait, GPU util, CPU run queue입니다. 최종 실험 수치는 Linux/B200 서버에서 채워야 하며, 이 저장소의 `results/sample/` 데이터는 README와 그래프 형식 검증용 sample입니다.
 
-## 포팅 기준
+## MVP Scope
 
-- `codex-harness`: `.codex/skills/plan-and-build`, `scripts/run_phases.py`, `prompts/task-created.md`, `tasks/` 기본 구조.
-- `cc-system`: `persuasion-review`만 `.codex/skills/persuasion-review`로 포팅.
-- Codex CLI는 현재 `--dangerously-skip-permissions`가 아니라 `--dangerously-bypass-approvals-and-sandbox`를 사용한다. runner는 이 플래그를 기본으로 켜며, 필요하면 `CODEX_PERMISSION_FLAGS`로 override한다.
+- C TCP order server
+- Python GPU scoring TCP server
+- Python fixed-rate load generator
+- Linux system metrics collector
+- Scenario runner for baseline, CPU contention, sync log, GPU scoring, combined, mitigated
+- CSV result files and PNG graph generation
 
-## 파이프라인
+## Out of Scope
 
-```
-요구 한 줄
-   ↓
-[1. initial-plan]   요구사항 / 구현 디테일 / 제약 / 완료 기준
-   ↓ artifact: 01-initial-plan.md
-[2. clarify]        9단계: feasibility → tech-stack → user-flow → ui → api
-   ↓                       → data → architecture → tech-decisions → final-doc
-   │                (사용자 프롬프트는 매 단계 자동 기록)
-   ↓ artifact: 02-clarify.md + prompts/clarify/01~09-*.md
-[3. context-gather] 빈 코드베이스면 스킵
-   ↓ artifact: 03-context.md
-[4. plan]           task-created.md 규격에 따라 task/phase 파일 생성
-   ↓ artifact: tasks/{id}-{name}/index.json + phase{N}.md
-[5. generate]       scripts/run_phases.py 가 codex 직렬 실행
-   ↓
-[6. evaluate]       단순 MVP면 스킵
-   ↓ artifact: 05-evaluate.md
+- 실제 금융 주문 매칭 엔진
+- DB, 인증, UI, Kubernetes, Prometheus/Grafana
+- fraud accuracy 개선 또는 ML 모델 품질 평가
+- `O_DIRECT` 기반 스토리지 벤치마크
+
+## Architecture
+
+```text
+load generator -> C order server -> optional Python GPU scoring server -> CSV/transaction log
 ```
 
-## 디렉토리
+주문 요청은 newline-delimited TCP line protocol을 사용합니다. 서버는 scenario 옵션에 따라 deterministic CPU risk work, transaction log append + fsync, GPU scoring server 호출을 수행하고, load generator는 request 단위 raw latency CSV와 run 단위 summary CSV를 남깁니다.
 
-```
-.codex/skills/plan-and-build/
-  SKILL.md            ← 전체 흐름 (orchestrator가 따름)
-  agents/             ← stage별 sub-agent prompt 6개
+## Build
 
-.codex/skills/persuasion-review/
-  SKILL.md / SPEC.md   ← 잠재고객 설득력 검증 루프
-  scripts/             ← codex exec 기반 시뮬레이션 runner
-
-prompts/
-  task-created.md     ← plan stage가 따르는 task/phase 생성 규격
-
-scripts/
-  run_phases.py       ← codex 직렬 실행 runner
-  gen_docs_diff.py    ← phase 0 후 docs-diff.md 자동 생성
-  _utils.py
-
-tasks/
-  index.json
-  {id}-{name}/
-    index.json
-    artifacts/        ← 각 stage의 출력
-    prompts/clarify/  ← clarify 9단계 사용자 프롬프트 원문
-    phase{N}.md       ← codex가 실행할 phase 파일
-    phase{N}-output.json
-    docs-diff.md      ← 자동 생성
-
-docs/                 ← phase 0가 갱신/생성하는 프로젝트 문서
-```
-
-Financial Order Latency Lab의 기준 문서는 `docs/spec.md`와 `docs/architecture.md`에 둔다.
-이 문서들이 phase별 구현 범위, TCP line protocol, 실험 시나리오의 기준이다.
-
-## 사용
-
-orchestrator(IDE의 코딩 에이전트)에게 한 줄 요구를 던진다:
-
-```
-하네스 시작: <요구사항>
-```
-
-orchestrator가 SKILL.md를 따라 stage 1~4까지 사용자와 함께 진행하고, stage 5에서
-runner를 실행한다:
+Linux/POSIX 환경에서 C order server를 빌드합니다.
 
 ```bash
-python scripts/run_phases.py {id}-{name}
+make -C server
 ```
 
-## 환경 변수
+GPU scoring server는 PyTorch CUDA가 있으면 GPU를 사용하고, 없으면 CPU fallback으로 동작합니다.
 
-| 변수 | 기본값 | 설명 |
-|------|--------|------|
-| `CODEX_BIN` | `codex` | codex CLI 경로 |
-| `CODEX_MODEL` | Codex CLI 기본값 | 사용할 모델. 설정하면 `--model`로 전달 |
-| `CODEX_PERMISSION_FLAGS` | `--dangerously-bypass-approvals-and-sandbox` | `codex exec` 권한 플래그 |
-| `PHASE_TIMEOUT` | `1800` | 각 phase 최대 실행 시간 (초) |
-| `SKIP_GIT` | `0` | `1`이면 git 커밋 시도 안 함 |
+```bash
+python gpu_server/server.py --help
+```
+
+## Single Run
+
+서버를 직접 실행하고 load generator로 한 scenario를 측정합니다.
+
+```bash
+./server/order_server --port 9000 --workers 4 --scenario baseline
+python loadtest/client.py --host 127.0.0.1 --port 9000 --scenario baseline --rate 100 --duration 60 --warmup 10 --repeat 3 --out-dir results/manual-baseline
+```
+
+GPU scenario를 사용할 때는 GPU scoring server를 먼저 실행합니다.
+
+```bash
+python gpu_server/server.py --host 127.0.0.1 --port 9100 --batch-size 1
+./server/order_server --port 9000 --workers 4 --scenario gpu-scoring --gpu-host 127.0.0.1 --gpu-port 9100
+```
+
+## Experiment
+
+전체 scenario/rate/repeat 실험은 runner가 서버, load test, system metrics collector를 순서대로 관리합니다.
+
+```bash
+python scripts/run_experiment.py --rates 50,100,200 --duration 60 --warmup 10 --repeat 3 --results-dir results
+```
+
+Linux/B200 서버에서 최종 수치를 만들 때 권장하는 형태입니다.
+
+```bash
+python scripts/run_experiment.py \
+  --scenarios baseline,cpu-contention,sync-log,gpu-scoring,combined,mitigated \
+  --rates 50,100,200 \
+  --duration 60 \
+  --warmup 10 \
+  --repeat 3 \
+  --gpu-batch-size 1 \
+  --results-dir results
+```
+
+## Graphs
+
+샘플 CSV로 그래프 형식을 확인합니다.
+
+```bash
+python analysis/plot_results.py results/sample --out-dir results/sample/plots
+```
+
+실제 실험 결과 디렉터리에 대해 그래프를 생성합니다.
+
+```bash
+python analysis/plot_results.py results/20260518-153000
+```
+
+생성되는 PNG:
+
+| Graph | Path |
+| --- | --- |
+| Scenario latency percentiles | `plots/latency_percentiles_by_scenario.png` |
+| Scenario throughput | `plots/throughput_by_scenario.png` |
+| iowait vs p99 latency | `plots/iowait_vs_p99_latency.png` |
+| CPU run queue vs p99 latency | `plots/run_queue_vs_p99_latency.png` |
+| GPU util vs order latency | `plots/gpu_util_vs_order_latency.png` |
+| Mitigation before/after p99 | `plots/mitigation_before_after_p99.png` |
+| Throughput vs p99 by rate | `plots/throughput_vs_p99_by_rate.png` |
+
+`matplotlib`이 없으면 다음 명령으로 설치합니다.
+
+```bash
+python -m pip install matplotlib
+```
+
+## Result Table Template
+
+아래 표는 최종 Linux/B200 실험 후 채우는 템플릿입니다. 현재 sample 수치는 실제 성능 주장이 아닙니다.
+
+| Scenario | Rate | p50 latency | p95 latency | p99 latency | Throughput | iowait | CPU run queue | GPU util | Note |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| baseline | 100 rps | TBD | TBD | TBD | TBD | TBD | TBD | TBD | Linux/B200 final run |
+| cpu-contention | 100 rps | TBD | TBD | TBD | TBD | TBD | TBD | TBD | CPU risk work enabled |
+| sync-log | 100 rps | TBD | TBD | TBD | TBD | TBD | TBD | TBD | fsync transaction log |
+| gpu-scoring | 100 rps | TBD | TBD | TBD | TBD | TBD | TBD | TBD | GPU scoring server enabled |
+| combined | 100 rps | TBD | TBD | TBD | TBD | TBD | TBD | TBD | CPU + sync log + GPU |
+| mitigated | 100 rps | TBD | TBD | TBD | TBD | TBD | TBD | TBD | batching/priority/rate mitigation |
+
+## Repository Map
+
+```text
+server/                 C order server modules and Makefile
+gpu_server/server.py    Python GPU scoring TCP server
+loadtest/client.py      Fixed-rate TCP load generator
+scripts/run_experiment.py
+scripts/collect_sys_metrics.sh
+analysis/plot_results.py
+docs/spec.md
+docs/architecture.md
+results/sample/         Sample CSV data, not real benchmark results
+```
